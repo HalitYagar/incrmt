@@ -191,7 +191,7 @@ wait foreach 1..($queue?$nodes:$P-1);
 unless($opt_w) {
     $mf=$ebase."_".$ARGV[1];
     unlink "$mf.mov";
-    system "ffmpeg -framerate 30 -i $odir/fr_%4d.png -c:v mpeg4 -q:v 3 $mf.mov";
+    system "ffmpeg -hide_banner -loglevel error -framerate 30 -i $odir/fr_%4d.png -c:v mpeg4 -q:v 3 $mf.mov";
     # Delete the temporary output directory
     system "rm -rf $odir";
 }
