@@ -1,4 +1,4 @@
-"""Shared binary field-file I/O helpers."""
+"""Read binary field frames written by IncRMT simulations."""
 
 import warnings
 from pathlib import Path

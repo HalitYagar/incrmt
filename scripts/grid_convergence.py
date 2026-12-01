@@ -10,7 +10,7 @@ from contourpy import contour_generator
 from scipy.interpolate import RegularGridInterpolator
 from scipy.ndimage import map_coordinates
 
-from field_io import read_named_frame
+from field_reader import read_named_frame
 
 
 CONV_BASE_DIR = ""
