@@ -152,12 +152,15 @@ workflow, including video generation, is:
 ```Shell
 ./run_simulation.sh sims/circ-move.cfg
 ```
-Each script run creates a timestamped directory inside **output**; it stores
-the simulation data, configuration, and generated movie there. All supplied
-presets use the section-based format and demonstrate moving or tracked circles
-and circle/geometry arrangements. If a simulation fails after writing frames,
-the script attempts to make a video from the partial output and still returns
-the simulation's failure status. Use
+Each script run starts in the background with `nohup`, so it continues if the
+SSH connection closes. It creates a timestamped directory inside **output**;
+the directory stores the simulation data, configuration, generated movie,
+`run.log`, and `run.pid`. The script prints the run directory and process ID
+when it starts. Follow progress with `tail -f output/run_<timestamp>/run.log`.
+If a simulation fails after writing frames, the script still attempts to make
+a video from the partial output; check `run.log` for progress and errors. All
+supplied presets use the section-based format and demonstrate moving or
+tracked circles and circle/geometry arrangements. Use
 `./fconfig --validate sims/<name>.cfg` to check a configuration without
 running the simulation.
 

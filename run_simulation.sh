@@ -13,11 +13,28 @@ if [ ! -f "$config_file" ]; then
     exit 1
 fi
 
-export OMP_NUM_THREADS=4
-timestamp=$(date +%Y%m%d_%H%M%S)
-run_dir="output/run_${timestamp}"
-mkdir -p "$run_dir"
+if [ "${RUN_SIMULATION_DETACHED:-}" != "1" ]; then
+    timestamp=$(date +%Y%m%d_%H%M%S)
+    run_dir="output/run_${timestamp}"
+    mkdir -p "$run_dir"
+    log_file="$run_dir/run.log"
+    script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+
+    nohup env RUN_SIMULATION_DETACHED=1 RUN_SIMULATION_RUN_DIR="$run_dir" \
+        OMP_NUM_THREADS=16 "$script_path" "$config_file" \
+        >> "$log_file" 2>&1 < /dev/null &
+    simulation_pid=$!
+    printf '%s\n' "$simulation_pid" > "$run_dir/run.pid"
+    echo "Started simulation (PID $simulation_pid)."
+    echo "Run directory: $run_dir"
+    echo "Log file: $log_file"
+    exit 0
+fi
+
+run_dir=${RUN_SIMULATION_RUN_DIR:?Missing detached simulation run directory}
 log_file="$run_dir/run.log"
+exec >> "$log_file" 2>&1
+export OMP_NUM_THREADS=16
 
 simulation_name=$(sed -n 's/^[[:space:]]*output_name[[:space:]]*=[[:space:]]*//p' "$config_file" | head -n 1)
 simulation_name=${simulation_name%$'\r'}
@@ -28,7 +45,7 @@ fi
 
 echo "Running fconfig..." >&2
 simulation_status=0
-if stdbuf -oL -eL ./fconfig "$config_file" "$run_dir" 2>&1 | tee -a "$log_file"; then
+if stdbuf -oL -eL ./fconfig "$config_file" "$run_dir" 2>&1 | tee -a "$log_file" > /dev/null; then
     :
 else
     simulation_status=$?
@@ -52,7 +69,7 @@ if [ ! -f "$odr/w.0" ]; then
     movie_status=1
 else
     echo "Generating plot and movie from available frames..." >&2
-    if ./gnuplot_movie.pl -t -u "$odr" w -10 10 2>&1 | tee -a "$log_file"; then
+    if ./gnuplot_movie.pl -t -u "$odr" w -10 10 2>&1 | tee -a "$log_file" > /dev/null; then
         if [ ! -s "$movie_file" ]; then
             echo "Movie was not created: $movie_file" >&2
             movie_status=1
