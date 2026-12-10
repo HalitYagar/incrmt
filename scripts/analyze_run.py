@@ -312,269 +312,6 @@ def make_field_video(odr_dir, field, result, segments, output_path,
     plt.close(fig)
 
 
-def make_probe_definitions(points, lines, circles):
-    probes = []
-    for index, (x, y) in enumerate(points or [], start=1):
-        probes.append({
-            "name": f"probe_{index}",
-            "geometry": "point",
-            "x": x,
-            "y": y,
-        })
-    for index, (y,) in enumerate(lines or [], start=1):
-        probes.append({
-            "name": f"line_{index}",
-            "geometry": "line",
-            "y": y,
-        })
-    for index, (x, y, radius) in enumerate(circles or [], start=1):
-        probes.append({
-            "name": f"circle_{index}",
-            "geometry": "circle",
-            "x": x,
-            "y": y,
-            "radius": radius,
-        })
-    return probes
-
-
-def probe_sample_locations(pressure_grid, probe):
-    x, y, _ = pressure_grid
-    geometry = probe["geometry"]
-    if geometry == "point":
-        targets = [(probe["x"], probe["y"], 0.0)]
-    elif geometry == "line":
-        j = int(np.argmin(np.abs(y - probe["y"])))
-        return [{
-            "probe_x": float(x[i]),
-            "probe_y": probe["y"],
-            "sample_x": float(x[i]),
-            "sample_y": float(y[j]),
-            "distance": float(x[i] - x[0]),
-            "i": i,
-            "j": j,
-        } for i in range(x.size)]
-    else:
-        xx, yy = np.meshgrid(x, y)
-        distance = np.hypot(xx - probe["x"], yy - probe["y"])
-        locations = []
-        for j, i in np.argwhere(distance <= probe["radius"]):
-            locations.append({
-                "probe_x": probe["x"],
-                "probe_y": probe["y"],
-                "sample_x": float(x[i]),
-                "sample_y": float(y[j]),
-                "distance": float(distance[j, i]),
-                "i": int(i),
-                "j": int(j),
-            })
-        if not locations:
-            raise ValueError(
-                f"{probe['name']} does not include any pressure-grid points."
-            )
-        return locations
-
-    locations = []
-    seen = set()
-    for target_x, target_y, distance in targets:
-        i = int(np.argmin(np.abs(x - target_x)))
-        j = int(np.argmin(np.abs(y - target_y)))
-        if (i, j) in seen:
-            continue
-        seen.add((i, j))
-        locations.append({
-            "probe_x": float(target_x),
-            "probe_y": float(target_y),
-            "sample_x": float(x[i]),
-            "sample_y": float(y[j]),
-            "distance": distance,
-            "i": i,
-            "j": j,
-        })
-    if not locations:
-        raise ValueError(
-            f"{probe['name']} does not include any pressure-grid points."
-        )
-    return locations
-
-
-def sample_probe(location, pressure_grid, phi_grid, include_solid_pressure):
-    px, py, pressure = pressure_grid
-    i, j = location["i"], location["j"]
-    sample_x, sample_y = location["sample_x"], location["sample_y"]
-    material = "unknown"
-    if phi_grid is not None:
-        fx, fy, phi = phi_grid
-        if (fx[0] <= sample_x <= fx[-1]
-                and fy[0] <= sample_y <= fy[-1]):
-            fi = int(np.argmin(np.abs(fx - sample_x)))
-            fj = int(np.argmin(np.abs(fy - sample_y)))
-            material = "solid" if phi[fj, fi] <= 0 else "fluid"
-    value = float(pressure[j, i])
-    if material == "solid" and not include_solid_pressure:
-        value = float("nan")
-    return value, material
-
-
-def plot_pressure_line_kymograph(probe, samples, output_dir,
-                                 include_solid_pressure):
-    rows = [row for row in samples if row["probe"] == probe["name"]]
-    frames = sorted({row["frame"] for row in rows})
-    x_coordinates = [np.asarray([
-        row["sample_x"] for row in rows if row["frame"] == frame
-    ]) for frame in frames]
-    common_x = np.unique(np.concatenate(x_coordinates))
-    values = np.full((len(frames), common_x.size), np.nan)
-    times = []
-    sampled_y = []
-    for frame_index, frame in enumerate(frames):
-        frame_rows = [row for row in rows if row["frame"] == frame]
-        x = np.asarray([row["sample_x"] for row in frame_rows])
-        pressure = np.asarray([row["pressure"] for row in frame_rows])
-        finite = np.isfinite(pressure)
-        if np.any(finite):
-            inside = (common_x >= x[finite][0]) & (common_x <= x[finite][-1])
-            values[frame_index, inside] = np.interp(
-                common_x[inside], x[finite], pressure[finite]
-            )
-        times.append(frame_rows[0]["time"])
-        sampled_y.extend(row["sample_y"] for row in frame_rows)
-
-    xx, tt = np.meshgrid(common_x, times)
-    fig, ax = plt.subplots(figsize=(9, 5))
-    image = ax.pcolormesh(xx, tt, values, cmap=CMAP, shading="auto")
-    fig.colorbar(image, ax=ax, label="pressure")
-    ax.set_xlabel("x")
-    ax.set_ylabel("time")
-    ax.set_title(
-        f"Solver pressure along y={probe['y']:g} "
-        f"(sampled y={min(sampled_y):.4g} to {max(sampled_y):.4g})"
-    )
-    if include_solid_pressure:
-        ax.set_title(ax.get_title() + " (includes solid samples)")
-    fig.tight_layout()
-    fig.savefig(
-        output_dir / f"pressure_{probe['name']}_kymograph.png", dpi=140
-    )
-    plt.close(fig)
-
-
-def write_pressure_probes(odr_dir, fields, segments, probes, output_dir,
-                          include_solid_pressure):
-    if not probes:
-        return
-    frames = fields["p"]
-    phi_available = "phi" in fields
-    samples = []
-    summaries = []
-    for frame in frames:
-        pressure_grid = read_frame(odr_dir / f"p.{frame}")
-        phi_path = odr_dir / f"phi.{frame}"
-        phi_grid = (read_frame(phi_path)
-                    if phi_available and phi_path.is_file() else None)
-        time = frame_time(frame, segments)
-        for probe in probes:
-            locations = probe_sample_locations(pressure_grid, probe)
-            frame_samples = []
-            for location in locations:
-                value, material = sample_probe(
-                    location, pressure_grid, phi_grid, include_solid_pressure
-                )
-                frame_samples.append({
-                    "probe": probe["name"],
-                    "geometry": probe["geometry"],
-                    "material": material,
-                    "frame": frame,
-                    "time": time,
-                    "probe_x": location["probe_x"],
-                    "probe_y": location["probe_y"],
-                    "sample_x": location["sample_x"],
-                    "sample_y": location["sample_y"],
-                    "distance": location["distance"],
-                    "pressure": value,
-                })
-            samples.extend(frame_samples)
-            for material in ("fluid", "solid", "unknown"):
-                material_samples = [
-                    row for row in frame_samples if row["material"] == material
-                ]
-                if not material_samples:
-                    continue
-                finite = np.asarray([
-                    row["pressure"] for row in material_samples
-                ])
-                finite = finite[np.isfinite(finite)]
-                summaries.append({
-                    "probe": probe["name"],
-                    "geometry": probe["geometry"],
-                    "material": material,
-                    "frame": frame,
-                    "time": time,
-                    "sample_count": int(finite.size),
-                    "min": float(finite.min()) if finite.size else float("nan"),
-                    "mean": float(finite.mean()) if finite.size else float("nan"),
-                    "max": float(finite.max()) if finite.size else float("nan"),
-                })
-
-    csv_path = output_dir / "pressure_probes.csv"
-    with csv_path.open("w", newline="", encoding="utf-8") as output:
-        writer = csv.DictWriter(
-            output, fieldnames=(
-                "probe", "geometry", "material", "frame", "time", "probe_x",
-                "probe_y", "sample_x", "sample_y", "distance", "pressure",
-            )
-        )
-        writer.writeheader()
-        writer.writerows(samples)
-
-    summary_path = output_dir / "pressure_probe_summary.csv"
-    with summary_path.open("w", newline="", encoding="utf-8") as output:
-        writer = csv.DictWriter(
-            output, fieldnames=(
-                "probe", "geometry", "material", "frame", "time",
-                "sample_count", "min", "mean", "max",
-            )
-        )
-        writer.writeheader()
-        writer.writerows(summaries)
-
-    fig, ax = plt.subplots(figsize=(9, 5))
-    for probe in probes:
-        materials = {row["material"] for row in summaries
-                     if row["probe"] == probe["name"]}
-        for material in sorted(materials):
-            rows = [
-                row for row in summaries
-                if row["probe"] == probe["name"]
-                and row["material"] == material
-            ]
-            if not any(math.isfinite(row["mean"]) for row in rows):
-                continue
-            times = [row["time"] for row in rows]
-            means = [row["mean"] for row in rows]
-            label = f"{probe['name']} {material} mean"
-            ax.plot(times, means, linewidth=1.4, label=label)
-            if probe["geometry"] != "point":
-                ax.fill_between(
-                    times, [row["min"] for row in rows],
-                    [row["max"] for row in rows], alpha=0.18,
-                )
-    ax.set_xlabel("time")
-    ax.set_ylabel("pressure")
-    ax.set_title("Pressure at user-defined probes (shading: spatial min–max)")
-    ax.grid(True, alpha=0.3)
-    if ax.get_legend_handles_labels()[0]:
-        ax.legend(loc="best")
-    fig.tight_layout()
-    fig.savefig(output_dir / "pressure_probes.png", dpi=140)
-    plt.close(fig)
-    for probe in probes:
-        if probe["geometry"] == "line":
-            plot_pressure_line_kymograph(
-                probe, samples, output_dir, include_solid_pressure
-            )
-
-
 def plot_solver_diagnostics(run_dir, output_dir):
     log_path = run_dir / "run.log"
     if not log_path.is_file():
@@ -673,9 +410,7 @@ def prompt_plot_types():
 
 
 def analyze_run(run_path, output_path=None, make_video=False, stride=1, fps=15,
-                requested_probes=None, kymograph_y=0.0, selected_fields=None,
-                plot_types=None, requested_lines=None, requested_circles=None,
-                include_solid_pressure=False):
+                kymograph_y=0.0, selected_fields=None, plot_types=None):
     run_path = Path(run_path).expanduser().resolve()
     odr_dir = resolve_output_dir(run_path)
     run_dir = odr_dir.parent
@@ -745,56 +480,13 @@ def analyze_run(run_path, output_path=None, make_video=False, stride=1, fps=15,
     elif make_video:
         warnings.warn("FFmpeg was not found; saved PNGs and statistics only.")
 
-    probes = make_probe_definitions(
-        requested_probes, requested_lines, requested_circles
-    )
-    if probes:
-        write_pressure_probes(
-            odr_dir, available_fields, segments, probes, output_dir,
-            include_solid_pressure,
-        )
-    elif requested_probes:
-        print("Pressure probes were requested, but no pressure field is available.")
-
     plot_solver_diagnostics(run_dir, output_dir)
     print(f"Analysis saved to {output_dir}")
 
 
-def parse_probe(value):
-    coordinates = parse_probe_values(value, 2, "probe must be specified as X,Y")
-    return coordinates
-
-
-def parse_line_probe(value):
-    return parse_probe_values(value, 1, "line probe must be specified as Y")
-
-
-def parse_circle_probe(value):
-    circle = parse_probe_values(
-        value, 3, "circular area probe must be specified as X,Y,RADIUS"
-    )
-    if circle[2] <= 0:
-        raise argparse.ArgumentTypeError("circle probe radius must be positive")
-    return circle
-
-
-def parse_probe_values(value, count, message):
-    try:
-        values = tuple(float(part.strip()) for part in value.split(","))
-    except ValueError as error:
-        raise argparse.ArgumentTypeError(
-            f"{message} (received {value!r})"
-        ) from error
-    if len(values) != count or not all(math.isfinite(v) for v in values):
-        raise argparse.ArgumentTypeError(
-            f"{message} (received {value!r})"
-        )
-    return values
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Generate field plots, pressure probes, and videos for a run."
+        description="Generate field plots and videos for a simulation run."
     )
     parser.add_argument("run_folder", help="timestamped run folder containing an .odr directory")
     parser.add_argument("--output-dir", help="analysis output directory "
@@ -805,19 +497,6 @@ def main(argv=None):
                         help="use every Nth frame in videos (default: 1)")
     parser.add_argument("--fps", type=int, default=15,
                         help="video frame rate (default: 15)")
-    parser.add_argument("--probe", action="append", type=parse_probe,
-                        help="add a point pressure probe at X,Y; may be repeated")
-    parser.add_argument("--probe-line", action="append", type=parse_line_probe,
-                        metavar="Y",
-                        help="sample a horizontal pressure line at y=Y; "
-                             "may be repeated")
-    parser.add_argument("--probe-circle", action="append", type=parse_circle_probe,
-                        metavar="X,Y,RADIUS",
-                        help="sample a circular pressure area; may be repeated")
-    parser.add_argument(
-        "--include-solid-pressure", action="store_true",
-        help="include stored solver p values inside solid regions",
-    )
     parser.add_argument("--kymograph-y", type=float, default=0.0,
                         help="sample near this y coordinate (default: 0)")
     parser.add_argument("--fields", nargs="+", metavar="FIELD",
@@ -833,9 +512,8 @@ def main(argv=None):
     if args.fps < 1:
         parser.error("--fps must be positive")
     analyze_run(args.run_folder, args.output_dir, args.video,
-                args.stride, args.fps, args.probe, args.kymograph_y,
-                args.fields, args.plots, args.probe_line, args.probe_circle,
-                args.include_solid_pressure)
+                args.stride, args.fps, args.kymograph_y,
+                args.fields, args.plots)
 
 
 if __name__ == "__main__":

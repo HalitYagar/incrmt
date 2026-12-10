@@ -5,6 +5,8 @@ code:
 
 - `analyze_run.py` generates plots and CSV reports for one complete or partial
   run.
+- `pressure_probes.py` samples pressure with user-defined point, line, and
+  circular-area probes, then generates CSVs and comparison graphs.
 - `grid_convergence.py` compares simulation results across grid resolutions and
   performs Richardson extrapolation.
 
@@ -71,34 +73,51 @@ and `kymograph`. Colour-map snapshots, field statistics
 fields. Kymographs show values near `y=0` over simulation time by default; use
 `--kymograph-y Y` to choose another horizontal slice.
 
-Pressure-probe plots and CSV data are generated only when a point, line, or
-point, line, or circular-area probe is specified; there are no automatic
-probes. Use `--probe X,Y` for a point, `--probe-line Y` for a horizontal line
-across the x-domain at the specified y coordinate, and
-`--probe-circle X,Y,RADIUS` for a circular area. Each option can be repeated.
-The line samples every pressure-grid x coordinate at the nearest y row. Area
-samples use grid points inside the circle. The per-sample `pressure_probes.csv`
-and per-frame min/mean/max `pressure_probe_summary.csv` are both written. Each
-line probe also produces a `pressure_line_N_kymograph.png`, showing pressure
-along x over time. The summary plot shows the mean with the spatial min/max
-range for lines and areas. Samples inside a material (according to `phi`) are
-recorded as NaN by default and excluded from summaries. Pass
-`--include-solid-pressure` to include the saved solver `p` values at those
-locations. These are values from the global pressure field inside the solid,
-not a separate pressure variable calculated from the solid elastic stress.
-Both CSVs identify whether each sample is fluid, solid, or unknown.
-Solver diagnostics from `run.log` are included. Overview and run-summary files
-are not generated. Tracer plots and files are not generated.
+Solver diagnostics from `run.log` are included. Overview, run-summary, and
+tracer files are not generated.
+
+Run `python scripts/analyze_run.py --help` for all command-line options.
+
+## Pressure probes
+
+Run pressure-probe analysis separately from the field plots. Pass the
+timestamped run folder containing the `.odr` directory. At least one probe
+must be specified; options may be repeated:
 
 ```bash
-python scripts/analyze_run.py /path/to/run --fields p phi \
-  --plots surface kymograph --kymograph-y -0.5 \
-  --probe 0,-0.51 --include-solid-pressure \
+python scripts/pressure_probes.py /path/to/run \
+  --probe 0,-0.51 \
   --probe-line -0.5 \
   --probe-circle 0.4,-0.6,0.08
 ```
 
-Run `python scripts/analyze_run.py --help` for all command-line options.
+- `--probe X,Y` samples the nearest pressure-grid point.
+- `--probe-line Y` samples the horizontal grid row nearest to `Y` across the
+  x-domain.
+- `--probe-circle X,Y,RADIUS` samples grid points inside a circle.
+
+The script writes individual samples to `pressure_probes.csv` and per-frame
+material min/mean/max values to `pressure_probe_summary.csv`. It generates
+graphs with fluid, solid, and unknown series grouped by probe, as well as
+separate graphs comparing probes within each material category. Line probes
+also produce pressure-versus-time kymographs. `pressure_probe_layout.png` shows
+the first saved pressure frame with the point, line, and circle probes
+overlaid, along with object outlines from the run's `.cfg` file at their
+configured initial locations. Rigid objects use orange dashed outlines;
+non-rigid objects use cyan solid outlines. Object labels identify each shape
+and rigidity. If no matching config is available, the plot omits object
+outlines with a warning.
+
+Samples classified as solid by `phi` are recorded as NaN by default and
+excluded from summaries. Use `--include-solid-pressure` to include the saved
+solver `p` values at solid locations. This is the global pressure field, not a
+separate pressure computed from solid elastic stress. If `phi` is missing for
+a frame, its material is marked `unknown`. The saved `phi` grids may be cropped
+around the solid support; samples outside that cropped grid are classified as
+fluid.
+
+Use `--output-dir` to choose a different output directory and
+`python scripts/pressure_probes.py --help` to see all options.
 
 ## Grid convergence
 
@@ -112,3 +131,5 @@ python scripts/grid_convergence.py /path/to/convergence-results
 The convergence resolutions, comparison frames, and reference grid are
 configured near the top of `grid_convergence.py`. Run
 `python scripts/grid_convergence.py --help` for command-line options.
+
+
