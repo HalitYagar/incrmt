@@ -170,6 +170,7 @@ int main(int argc,char **argv) {
             config.transition_width,config.pinning_width,config.num_tracers,
             config.output_flags,output_path.c_str());
         f2d.solid_prd_bc=config.solid_periodic_boundary;
+        f2d.power_beta=config.power_law_beta;
         for(unsigned int i=0;i<objects.size();i++)
             f2d.add_object(objects[i].shape,objects[i].material);
 
@@ -186,6 +187,8 @@ int main(int argc,char **argv) {
                        config.timestep_padding,
                        config.viscosity_timestep_padding);
         f2d.solve(config.duration,config.num_frames);
+        double cell_G=objects.empty()?config.shear_modulus:objects[0].material.G;
+        printf("RESULT_SIGMA_NORM=%.8e\n",f2d.max_contact_stress/cell_G);
     }
 
     for(unsigned int i=0;i<owned_objects.size();i++)

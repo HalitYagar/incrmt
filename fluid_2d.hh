@@ -6,6 +6,7 @@
 #define _USE_MATH_DEFINES
 #include <cmath>
 #include <algorithm>
+#include <vector>
 
 #include "int_box.hh"
 #include "fields.hh"
@@ -126,6 +127,12 @@ class fluid_2d {
         bool solid_prd_bc;
         /** An pointer to the configuration of the first linear system to be solved
          * using the multigrid method. */
+        double max_contact_stress;
+        std::vector<obj_standard*> rigid_blades;
+
+        double power_beta;
+        double gammadot_min;
+
         mgs_mac_base *ms_mac;
         /** An pointer to the configuration of the second linear system to be solved
          * using the multigrid method. */
@@ -274,5 +281,7 @@ class fluid_2d {
         inline void bicubic_vel(double tx,double ty,double &vx,double &vy);
         void tracer_cell(double tx,double ty,int &i,int &j,double &x,double &y);
 };
+
+
 
 #endif

@@ -38,6 +38,8 @@ fluid_2d::fluid_2d(const int m_,const int n_,sim_type &sim_t_,
     tm(new double[ntrace<<2]), src(new double[m_fem*n_fem]), time(0.0),
     f_num(0), n_obj(0), c_obj(f2d_init_objects), zpr(false),
     simple_fluid_visc(false), solid_prd_bc(false),
+    max_contact_stress(0.0),
+    power_beta(1.0), gammadot_min(1e-3),
     olist(new obj_field*[c_obj]), oe(olist),
     coll(new obj_field**[omp_get_max_threads()]), sim_t(sim_t_),
     buf(new float[m>123?m+5:128]),
@@ -173,6 +175,9 @@ void fluid_2d::choose_ev_and_dt(double ev_mult,double dt_pad,double dt_ev_pad,bo
     double dt0=hmin/sws_max*dt_pad,
            dt1=0.5*rhos_div_ev_min/(xxsp+yysp)*dt_ev_pad,
            dt2=0.5*rhof/(visc*(xxsp+yysp))*dt_pad;
+
+    double visc_max=(power_beta<1.0)?visc*pow(gammadot_min,power_beta-1.0):visc;
+    dt2=0.5*rhof/(visc_max*(xxsp+yysp))*dt_pad;
 
     // Choose the minimum of the three timestep restrictions
     if(dt0<dt1) {
@@ -428,6 +433,21 @@ void fluid_2d::compute_stress() {
             // collision table.
             if(k>1) collision_stress<true>(ij,fp->s11,fp->s21,collt,k);
 
+            if(rigid!=NULL && n_obj>0) {
+                int idx=static_cast<int>(fp-fm);
+                int ci=idx%ml, cj=idx/ml;
+                if(ci>=0 && ci<m && cj>=0 && cj<n) {
+                    double p_cell=0.5*(olist[0]->phi[ij]+olist[0]->phi[ij-1]);
+                    if(p_cell<eps && rigid[ci+m*cj]) {
+                        double sigma_n=4.0*olist[0]->coll_func(p_cell)*(2.0*olist[0]->G);
+                        if(sigma_n>max_contact_stress) {
+                        #pragma omp critical
+                            if(sigma_n>max_contact_stress) max_contact_stress=sigma_n;
+                        }
+                    }
+                }
+            }
+                  
             // Set the down edge stress, by first computing and solid stress
             // components
             k=0;
@@ -452,6 +472,20 @@ void fluid_2d::compute_stress() {
             // contribution. The indices of the solids involved will be in the
             // collision table.
             if(k>1) collision_stress<false>(ij,fp->s12,fp->s22,collt,k);
+            if(rigid!=NULL && n_obj>0) {
+                int idx=static_cast<int>(fp-fm);
+                int ci=idx%ml, cj=idx/ml;
+                if(ci>=0 && ci<m && cj>=0 && cj<n) {
+                    double p_cell=0.5*(olist[0]->phi[ij]+olist[0]->phi[ij-ml]);
+                    if(p_cell<eps && rigid[ci+m*cj]) {
+                        double sigma_n=4.0*olist[0]->coll_func(p_cell)*(2.0*olist[0]->G);
+                        if(sigma_n>max_contact_stress) {
+                        #pragma omp critical
+                            if(sigma_n>max_contact_stress) max_contact_stress=sigma_n;
+                        }
+                    }
+                }
+            }
             fp++;ij++;
         }
     }
@@ -598,15 +632,35 @@ void fluid_2d::fluid_stress(field* fp,double& s1f,double &s2f) {
             ux=xsp*(fp->u-fp[-1].u);
             vx=xsp*(fp->v-fp[-1].v);
             uy=0.25*ysp*(fp[ml].u+fp[ml-1].u-fp[-ml].u-fp[-ml-1].u);
-            s1f=2*visc*ux;
-            s2f=visc*(vx+uy);
+            vy=0.25*ysp*(fp[ml].v+fp[ml-1].v-fp[-ml].v-fp[-ml-1].v);
         } else {
+            ux=0.25*xsp*(fp[1].u+fp[-ml+1].u-fp[-1].u-fp[-ml-1].u);
             vx=0.25*xsp*(fp[1].v+fp[-ml+1].v-fp[-1].v-fp[-ml-1].v);
             uy=ysp*(fp->u-fp[-ml].u);
             vy=ysp*(fp->v-fp[-ml].v);
-            s1f=visc*(vx+uy);
-            s2f=2*visc*vy;
         }
+        double gammadot=sqrt(2.0*(ux*ux+vy*vy)+(uy+vx)*(uy+vx));
+        double mu_eff=(power_beta==1.0)?visc:visc*pow(std::max(gammadot,gammadot_min),power_beta-1.0);
+        if(left) {
+            s1f=2.0*mu_eff*ux;
+            s2f=mu_eff*(vx+uy);
+        } else {
+            s1f=mu_eff*(vx+uy);
+            s2f=2.0*mu_eff*vy;
+        }
+        // if(left) {
+        //     ux=xsp*(fp->u-fp[-1].u);
+        //     vx=xsp*(fp->v-fp[-1].v);
+        //     uy=0.25*ysp*(fp[ml].u+fp[ml-1].u-fp[-ml].u-fp[-ml-1].u);
+        //     s1f=2*visc*ux;
+        //     s2f=visc*(vx+uy);
+        // } else {
+        //     vx=0.25*xsp*(fp[1].v+fp[-ml+1].v-fp[-1].v-fp[-ml-1].v);
+        //     uy=ysp*(fp->u-fp[-ml].u);
+        //     vy=ysp*(fp->v-fp[-ml].v);
+        //     s1f=visc*(vx+uy);
+        //     s2f=2*visc*vy;
+        // }
     }
 }
 

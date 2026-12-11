@@ -43,6 +43,8 @@ struct simulation_config {
     int num_tracers;
     unsigned int output_flags;
 
+    double power_law_beta;
+
     double fluid_density;
     double solid_density;
     double viscosity;

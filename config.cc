@@ -82,6 +82,8 @@ bool set_simulation_value(const std::string &key,const std::string &value,
 #define SET_BOOL(name, field) \
     if(key==name) return set_value(key,value,config.field,parse_bool,error)
 
+
+    SET_DOUBLE("power_law_beta",power_law_beta);
     SET_INT("grid_resolution",grid_resolution);
     SET_INT("grid_aspect_ratio",grid_aspect_ratio);
     SET_INT("num_frames",num_frames);
@@ -127,6 +129,7 @@ bool set_simulation_value(const std::string &key,const std::string &value,
         config.flow_type=value;
         return true;
     }
+  
     error="unknown simulation key: " + key;
     return false;
 }
@@ -192,6 +195,7 @@ object_config::object_config() :
 
 simulation_config default_config() {
     simulation_config config;
+    config.power_law_beta=1.0;
     config.grid_resolution=128;
     config.grid_aspect_ratio=1;
     config.duration=3.;
