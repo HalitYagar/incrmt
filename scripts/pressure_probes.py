@@ -24,6 +24,39 @@ FIELD_FILE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)\.(\d+)$")
 OUTPUT_SUBDIR = "analysis"
 CMAP = "viridis"
 MATERIALS = ("fluid", "solid", "unknown")
+PROBE_TYPE_COLORS = {
+    "point": "#0072B2",
+    "line": "#E69F00",
+    "vertical_line": "#009E73",
+    "circle": "#D55E00",
+    "object_band": "#CC79A7",
+}
+
+
+def probe_colors(probes):
+    colors = {}
+    occurrences = {}
+    for probe in probes:
+        geometry = probe["geometry"]
+        base_color = PROBE_TYPE_COLORS[geometry]
+        occurrence = occurrences.get(geometry, 0)
+        occurrences[geometry] = occurrence + 1
+        if occurrence == 0:
+            colors[probe["name"]] = base_color
+            continue
+
+        base_rgb = matplotlib.colors.to_rgb(base_color)
+        shade = (occurrence + 1) // 2
+        amount = min(0.1 * shade, 0.45)
+        if occurrence % 2:
+            color = tuple(
+                channel + (1 - channel) * amount
+                for channel in base_rgb
+            )
+        else:
+            color = tuple(channel * (1 - amount) for channel in base_rgb)
+        colors[probe["name"]] = color
+    return colors
 
 
 def resolve_output_dir(run_path):
@@ -132,9 +165,16 @@ def read_configured_objects(odr_dir):
                 f"Object {index} in {config_path} has invalid rigid value "
                 f"{rigid_value!r}."
             )
+        material_value = values.get("material_enabled", "true")
+        if material_value not in ("true", "false", "1", "0"):
+            raise ValueError(
+                f"Object {index} in {config_path} has invalid "
+                f"material_enabled value {material_value!r}."
+            )
         objects.append({
             "shape": shape,
             "rigid": rigid_value in ("true", "1"),
+            "material_enabled": material_value in ("true", "1"),
             "center_x": number("center_x", 0.0),
             "center_y": number("center_y", 0.0),
             "radius": number("radius", 0.25),
@@ -180,7 +220,8 @@ def frame_time(frame, segments):
     return float(frame)
 
 
-def make_probe_definitions(points, lines, circles):
+def make_probe_definitions(points, lines, circles, object_bands=None,
+                           vertical_lines=None):
     probes = []
     for index, (x, y) in enumerate(points or [], start=1):
         probes.append({
@@ -197,6 +238,13 @@ def make_probe_definitions(points, lines, circles):
             "geometry": "line",
             "y": y,
         })
+    for index, (x,) in enumerate(vertical_lines or [], start=1):
+        probes.append({
+            "name": f"vertical_line_{index} (x={x:g})",
+            "file_key": f"vertical_line_{index}",
+            "geometry": "vertical_line",
+            "x": x,
+        })
     for index, (x, y, radius) in enumerate(circles or [], start=1):
         probes.append({
             "name": f"circle_{index} (x={x:g}, y={y:g}, r={radius:g})",
@@ -206,10 +254,137 @@ def make_probe_definitions(points, lines, circles):
             "y": y,
             "radius": radius,
         })
+    for index, (object_index, thickness) in enumerate(
+            object_bands or [], start=1):
+        probes.append({
+            "name": (
+                f"object_{object_index}_band_{index} "
+                f"(thickness={thickness:g})"
+            ),
+            "file_key": f"object_band_{index}",
+            "geometry": "object_band",
+            "object_index": object_index,
+            "thickness": thickness,
+        })
     return probes
 
 
-def probe_sample_locations(pressure_grid, probe):
+def object_polygon_vertices(obj):
+    if obj["shape"] == "right_triangle":
+        half_width = obj["half_width"]
+        half_height = obj["half_height"]
+        local_vertices = np.asarray([
+            [-half_width, half_height],
+            [half_width, half_height],
+            [half_width, -half_height],
+        ])
+    elif obj["shape"] == "triangle":
+        angles = (
+            obj["rotation"] + math.pi / 3
+            + np.arange(3) * (2 * math.pi / 3)
+        )
+        return np.column_stack((
+            obj["center_x"] + 2 * obj["radius"] * np.cos(angles),
+            obj["center_y"] + 2 * obj["radius"] * np.sin(angles),
+        ))
+    elif obj["shape"] == "square":
+        local_vertices = np.asarray([
+            [-obj["radius"], -obj["radius"]],
+            [obj["radius"], -obj["radius"]],
+            [obj["radius"], obj["radius"]],
+            [-obj["radius"], obj["radius"]],
+        ])
+    elif obj["shape"] == "rectangle":
+        half_width = obj["half_width"]
+        half_height = obj["half_height"]
+        local_vertices = np.asarray([
+            [-half_width, -half_height],
+            [half_width, -half_height],
+            [half_width, half_height],
+            [-half_width, half_height],
+        ])
+    elif obj["shape"] == "spinner":
+        angles = np.linspace(-math.pi, math.pi, 361)
+        a1, a2 = obj["spin_a1"], obj["spin_a2"]
+        scale = obj["spin_scale"] / (1 + a1 + a2)
+        c0 = scale * (1 - a2)
+        c1 = scale * a1
+        c2 = 2 * scale * a2
+        cosine = np.cos(3 * angles)
+        radius = c0 + cosine * (c1 + c2 * cosine)
+        return np.column_stack((
+            radius * np.cos(angles), radius * np.sin(angles),
+        ))
+    else:
+        raise ValueError(f"Unsupported object shape: {obj['shape']}")
+
+    cosine = math.cos(obj["rotation"])
+    sine = math.sin(obj["rotation"])
+    rotation = np.asarray([[cosine, -sine], [sine, cosine]])
+    return (
+        local_vertices @ rotation.T
+        + np.asarray([obj["center_x"], obj["center_y"]])
+    )
+
+
+def polygon_signed_distance(x, y, vertices):
+    distance = np.full(x.shape, np.inf, dtype=float)
+    inside = np.zeros(x.shape, dtype=bool)
+    previous_x, previous_y = vertices[-1]
+    for current_x, current_y in vertices:
+        edge_x = current_x - previous_x
+        edge_y = current_y - previous_y
+        edge_length_squared = edge_x * edge_x + edge_y * edge_y
+        projection = np.clip(
+            ((x - previous_x) * edge_x + (y - previous_y) * edge_y)
+            / edge_length_squared,
+            0.0, 1.0,
+        )
+        nearest_x = previous_x + projection * edge_x
+        nearest_y = previous_y + projection * edge_y
+        distance = np.minimum(
+            distance, np.hypot(x - nearest_x, y - nearest_y)
+        )
+        crosses_edge = (current_y > y) != (previous_y > y)
+        crossing_x = (
+            edge_x * (y - previous_y) / edge_y + previous_x
+            if edge_y != 0 else previous_x
+        )
+        inside ^= crosses_edge & (x < crossing_x)
+        previous_x, previous_y = current_x, current_y
+    return np.where(inside, -distance, distance)
+
+
+def object_signed_distance(x, y, obj):
+    if obj["shape"] == "circle":
+        return (
+            np.hypot(x - obj["center_x"], y - obj["center_y"])
+            - obj["radius"]
+        )
+    if obj["shape"] in ("square", "rectangle"):
+        half_width = (
+            obj["radius"] if obj["shape"] == "square"
+            else obj["half_width"]
+        )
+        half_height = (
+            obj["radius"] if obj["shape"] == "square"
+            else obj["half_height"]
+        )
+        dx = x - obj["center_x"]
+        dy = y - obj["center_y"]
+        cosine = math.cos(obj["rotation"])
+        sine = math.sin(obj["rotation"])
+        local_x = cosine * dx + sine * dy
+        local_y = -sine * dx + cosine * dy
+        qx = np.abs(local_x) - half_width
+        qy = np.abs(local_y) - half_height
+        outside = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0))
+        inside = np.minimum(np.maximum(qx, qy), 0)
+        return outside + inside
+    return polygon_signed_distance(x, y, object_polygon_vertices(obj))
+
+
+def probe_sample_locations(pressure_grid, probe, objects=None):
     x, y, _ = pressure_grid
     geometry = probe["geometry"]
     if geometry == "point":
@@ -225,6 +400,45 @@ def probe_sample_locations(pressure_grid, probe):
             "i": i,
             "j": j,
         } for i in range(x.size)]
+    elif geometry == "vertical_line":
+        i = int(np.argmin(np.abs(x - probe["x"])))
+        return [{
+            "probe_x": probe["x"],
+            "probe_y": float(y[j]),
+            "sample_x": float(x[i]),
+            "sample_y": float(y[j]),
+            "distance": float(y[j] - y[0]),
+            "i": i,
+            "j": j,
+        } for j in range(y.size)]
+    elif geometry == "object_band":
+        object_index = probe["object_index"]
+        if objects is None or object_index > len(objects):
+            raise ValueError(
+                f"{probe['name']} refers to object {object_index}, but only "
+                f"{len(objects or [])} configured objects are available."
+            )
+        obj = objects[object_index - 1]
+        xx, yy = np.meshgrid(x, y)
+        distance = object_signed_distance(xx, yy, obj)
+        included = (distance > 0) & (distance <= probe["thickness"])
+        locations = []
+        for j, i in np.argwhere(included):
+            locations.append({
+                "probe_x": float(obj["center_x"]),
+                "probe_y": float(obj["center_y"]),
+                "sample_x": float(x[i]),
+                "sample_y": float(y[j]),
+                "distance": float(distance[j, i]),
+                "i": int(i),
+                "j": int(j),
+            })
+        if not locations:
+            raise ValueError(
+                f"{probe['name']} contains no pressure-grid points. "
+                "Increase the band thickness or check the object location."
+            )
+        return locations
     else:
         xx, yy = np.meshgrid(x, y)
         distance = np.hypot(xx - probe["x"], yy - probe["y"])
@@ -292,173 +506,116 @@ def sample_probe(location, pressure_grid, phi_grid, include_solid_pressure):
 
 def plot_pressure_probe_layout(pressure_grid, frame, probes, objects,
                                output_dir):
-    x, y, pressure = pressure_grid
-    fig, ax = plt.subplots(figsize=(9, 7))
-    image = ax.pcolormesh(x, y, pressure, cmap=CMAP, shading="auto")
-    fig.colorbar(image, ax=ax, label="pressure")
+    x, y, _ = pressure_grid
+    fig, ax = plt.subplots(figsize=(9, 7), facecolor="white")
+    ax.set_facecolor("white")
 
-    colors = plt.get_cmap("tab10")
-    for index, probe in enumerate(probes):
-        color = colors(index % 10)
-        locations = probe_sample_locations(pressure_grid, probe)
+    probe_color_map = probe_colors(probes)
+    object_colors = plt.get_cmap("hsv")(
+        np.linspace(0, 1, max(len(objects), 1), endpoint=False)
+    )
+
+    for probe in probes:
+        color = probe_color_map[probe["name"]]
+        locations = probe_sample_locations(pressure_grid, probe, objects)
         if probe["geometry"] == "point":
             location = locations[0]
-            ax.scatter(
-                location["sample_x"], location["sample_y"], color=color,
-                edgecolors="white", linewidths=0.8, s=48,
-                label=probe["name"], zorder=3,
+            ax.plot(
+                [location["sample_x"]], [location["sample_y"]],
+                color=color, linestyle="None", marker="o", markersize=5,
+                markeredgecolor="white", markeredgewidth=0.5,
+                label=probe["name"], zorder=5,
             )
         elif probe["geometry"] == "line":
             ax.axhline(
                 locations[0]["sample_y"], color=color, linestyle="--",
                 linewidth=1.5, label=probe["name"],
             )
+        elif probe["geometry"] == "vertical_line":
+            ax.axvline(
+                locations[0]["sample_x"], color=color, linestyle="--",
+                linewidth=1.5, label=probe["name"],
+            )
+        elif probe["geometry"] == "object_band":
+            obj = objects[probe["object_index"] - 1]
+            xx, yy = np.meshgrid(x, y)
+            distance = object_signed_distance(xx, yy, obj)
+            ax.contour(
+                x, y, distance,
+                levels=[0, probe["thickness"]],
+                colors=[color], linewidths=1.5,
+                linestyles=["--", "--"],
+            )
+            ax.plot(
+                [], [], color=color, linestyle="--", linewidth=1.5,
+                label=probe["name"],
+            )
         else:
             ax.add_patch(Circle(
                 (probe["x"], probe["y"]), probe["radius"], fill=False,
-                edgecolor=color, linewidth=1.5, label=probe["name"],
+                edgecolor=color, linestyle="--", linewidth=1.5,
+                label=probe["name"], zorder=5,
             ))
-            ax.scatter(
-                probe["x"], probe["y"], color=color, marker="+", s=36,
-                zorder=3,
+            ax.plot(
+                [probe["x"]], [probe["y"]], color=color, linestyle="None",
+                marker="+", markersize=8, markeredgewidth=1.8, zorder=5,
             )
 
     for index, obj in enumerate(objects, start=1):
-        color = "#ff8c00" if obj["rigid"] else "#00cfe8"
-        linestyle = "--" if obj["rigid"] else "-"
+        color = object_colors[index - 1]
         label = (
             f"Object {index}: {obj['shape']} "
             f"({'rigid' if obj['rigid'] else 'non-rigid'})"
         )
+        linewidth = 2.2 if obj["rigid"] else 1.7
+        is_solid = obj["material_enabled"]
+        facecolor = (*color[:3], 0.22) if is_solid else "none"
+        hatch = "///" if is_solid and not obj["rigid"] else None
         if obj["shape"] == "circle":
             patch = Circle(
                 (obj["center_x"], obj["center_y"]), obj["radius"],
-                fill=False, edgecolor=color, linestyle=linestyle,
-                linewidth=2, label=label, zorder=4,
-            )
-        elif obj["shape"] in ("square", "rectangle", "right_triangle"):
-            half_width = (
-                obj["radius"] if obj["shape"] == "square"
-                else obj["half_width"]
-            )
-            half_height = (
-                obj["radius"] if obj["shape"] == "square"
-                else obj["half_height"]
-            )
-            if obj["shape"] == "right_triangle":
-                local_vertices = np.asarray([
-                    [-half_width, half_height],
-                    [half_width, half_height],
-                    [half_width, -half_height],
-                ])
-            else:
-                local_vertices = np.asarray([
-                    [-half_width, -half_height],
-                    [half_width, -half_height],
-                    [half_width, half_height],
-                    [-half_width, half_height],
-                ])
-            cosine = math.cos(obj["rotation"])
-            sine = math.sin(obj["rotation"])
-            rotation = np.asarray([[cosine, -sine], [sine, cosine]])
-            vertices = (
-                local_vertices @ rotation.T
-                + np.asarray([obj["center_x"], obj["center_y"]])
-            )
-            patch = Polygon(
-                vertices, closed=True, fill=False, edgecolor=color,
-                linestyle=linestyle, linewidth=2, label=label, zorder=4,
-            )
-        elif obj["shape"] == "triangle":
-            angles = (
-                obj["rotation"] + math.pi / 6
-                + np.arange(3) * (2 * math.pi / 3)
-            )
-            vertices = np.column_stack((
-                obj["center_x"] + 2 * obj["radius"] * np.cos(angles),
-                obj["center_y"] + 2 * obj["radius"] * np.sin(angles),
-            ))
-            patch = Polygon(
-                vertices, closed=True, fill=False, edgecolor=color,
-                linestyle=linestyle, linewidth=2, label=label, zorder=4,
+                fill=is_solid, facecolor=facecolor, hatch=hatch,
+                edgecolor=color, linestyle="-",
+                linewidth=linewidth, label=label, zorder=4,
             )
         else:
-            angles = np.linspace(-math.pi, math.pi, 361)
-            a1, a2 = obj["spin_a1"], obj["spin_a2"]
-            scale = obj["spin_scale"] / (1 + a1 + a2)
-            c0 = scale * (1 - a2)
-            c1 = scale * a1
-            c2 = 2 * scale * a2
-            cosine = np.cos(3 * angles)
-            radius = c0 + cosine * (c1 + c2 * cosine)
-            vertices = np.column_stack((
-                radius * np.cos(angles), radius * np.sin(angles),
-            ))
             patch = Polygon(
-                vertices, closed=True, fill=False, edgecolor=color,
-                linestyle=linestyle, linewidth=2, label=label, zorder=4,
+                object_polygon_vertices(obj), closed=True, fill=is_solid,
+                facecolor=facecolor, hatch=hatch, edgecolor=color,
+                linestyle="-", linewidth=linewidth, label=label, zorder=4,
             )
         ax.add_patch(patch)
 
     ax.set_xlabel("x")
     ax.set_ylabel("y")
-    ax.set_title(
-        f"Pressure field with probes and configured objects (frame {frame})"
-    )
+    ax.set_title(f"Probe and object layout (frame {frame})")
+    ax.set_xlim(float(x[0]), float(x[-1]))
+    ax.set_ylim(float(y[0]), float(y[-1]))
     ax.set_aspect("equal", adjustable="box")
     ax.legend(loc="best")
     fig.tight_layout()
-    fig.savefig(output_dir / "pressure_probe_layout.png", dpi=140)
-    plt.close(fig)
-
-
-def plot_pressure_line_kymograph(probe, samples, output_dir,
-                                 include_solid_pressure):
-    rows = [row for row in samples if row["probe"] == probe["name"]]
-    frames = sorted({row["frame"] for row in rows})
-    x_coordinates = [np.asarray([
-        row["sample_x"] for row in rows if row["frame"] == frame
-    ]) for frame in frames]
-    common_x = np.unique(np.concatenate(x_coordinates))
-    values = np.full((len(frames), common_x.size), np.nan)
-    times = []
-    sampled_y = []
-    for frame_index, frame in enumerate(frames):
-        frame_rows = [row for row in rows if row["frame"] == frame]
-        x = np.asarray([row["sample_x"] for row in frame_rows])
-        pressure = np.asarray([row["pressure"] for row in frame_rows])
-        finite = np.isfinite(pressure)
-        if np.any(finite):
-            inside = (common_x >= x[finite][0]) & (common_x <= x[finite][-1])
-            values[frame_index, inside] = np.interp(
-                common_x[inside], x[finite], pressure[finite]
-            )
-        times.append(frame_rows[0]["time"])
-        sampled_y.extend(row["sample_y"] for row in frame_rows)
-
-    xx, tt = np.meshgrid(common_x, times)
-    fig, ax = plt.subplots(figsize=(9, 5))
-    image = ax.pcolormesh(xx, tt, values, cmap=CMAP, shading="auto")
-    fig.colorbar(image, ax=ax, label="pressure")
-    ax.set_xlabel("x")
-    ax.set_ylabel("time")
-    ax.set_title(
-        f"Solver pressure along y={probe['y']:g} "
-        f"(sampled y={min(sampled_y):.4g} to {max(sampled_y):.4g})"
-    )
-    if include_solid_pressure:
-        ax.set_title(ax.get_title() + " (includes solid samples)")
-    fig.tight_layout()
     fig.savefig(
-        output_dir / f"pressure_{probe['file_key']}_kymograph.png", dpi=140
+        output_dir / "pressure_probe_layout.png", dpi=140,
+        facecolor="white",
     )
     plt.close(fig)
 
 
-def plot_pressure_probe_comparisons(summaries, probes, output_dir):
+def plot_pressure_probe_comparisons(summaries, probes, output_dir,
+                                   show_total_pressure):
     frame_times = {row["frame"]: row["time"] for row in summaries}
     frames = sorted(frame_times)
     times = np.asarray([frame_times[frame] for frame in frames])
+    probe_color_map = probe_colors(probes)
+    summary_materials = (
+        MATERIALS + ("total",) if show_total_pressure else MATERIALS
+    )
+    material_colors = {
+        "fluid": "#0072B2",
+        "solid": "#D55E00",
+        "unknown": "#777777",
+        "total": "#111111",
+    }
     by_probe_material = {
         (probe["name"], material): {
             row["frame"]: row
@@ -466,10 +623,10 @@ def plot_pressure_probe_comparisons(summaries, probes, output_dir):
             if row["probe"] == probe["name"] and row["material"] == material
         }
         for probe in probes
-        for material in MATERIALS
+        for material in summary_materials
     }
 
-    def plot_series(ax, key, label, geometry):
+    def plot_series(ax, key, label, geometry, linestyle="-", color=None):
         rows_by_frame = by_probe_material[key]
         means = np.asarray([
             rows_by_frame[frame]["mean"]
@@ -487,58 +644,195 @@ def plot_pressure_probe_comparisons(summaries, probes, output_dir):
             for frame in frames
         ], dtype=float)
         if not np.any(np.isfinite(means)):
-            return
-        ax.plot(times, means, linewidth=1.4, label=label)
-        if geometry != "point":
-            ax.fill_between(times, minimum, maximum, alpha=0.14)
+            return False
+        line, = ax.plot(
+            times, means, linewidth=1.4, linestyle=linestyle, label=label,
+            color=color,
+        )
+        if geometry == "point":
+            return False
+
+        valid_indices = np.flatnonzero(
+            np.isfinite(means)
+            & np.isfinite(minimum)
+            & np.isfinite(maximum)
+        )
+        indices = valid_indices[
+            np.linspace(
+                0, valid_indices.size - 1,
+                min(20, valid_indices.size), dtype=int,
+            )
+        ] if valid_indices.size else valid_indices
+        if indices.size:
+            ax.errorbar(
+                times[indices], means[indices],
+                yerr=np.vstack((
+                    means[indices] - minimum[indices],
+                    maximum[indices] - means[indices],
+                )),
+                fmt="none", ecolor=line.get_color(), elinewidth=0.9,
+                capsize=2, alpha=0.55, zorder=2,
+            )
+            return True
+        return False
 
     for probe in probes:
         fig, ax = plt.subplots(figsize=(9, 5))
+        has_min_max = False
         for material in MATERIALS:
-            plot_series(
-                ax, (probe["name"], material), material, probe["geometry"]
+            label = "liquid" if material == "fluid" else material
+            has_min_max |= plot_series(
+                ax, (probe["name"], material), label, probe["geometry"],
+                color=material_colors[material],
+            )
+        if show_total_pressure:
+            has_min_max |= plot_series(
+                ax, (probe["name"], "total"), "total", probe["geometry"],
+                linestyle="--", color=material_colors["total"],
             )
         ax.set_xlabel("time")
         ax.set_ylabel("pressure")
-        ax.set_title(f"Pressure by material: {probe['name']}")
+        ax.set_title(f"Pressure by material and total: {probe['name']}")
         ax.grid(True, alpha=0.3)
         if ax.get_legend_handles_labels()[0]:
             ax.legend(loc="best")
-        fig.tight_layout()
+        if has_min_max:
+            fig.text(
+                0.5, 0.01,
+                "Lines: mean; whiskers: min-max "
+                "(up to 20 time samples per series).",
+                ha="center", color="0.35", fontsize=9,
+            )
+        fig.tight_layout(rect=(0, 0.05 if has_min_max else 0, 1, 1))
         fig.savefig(
             output_dir / f"pressure_{probe['file_key']}_materials.png", dpi=140
         )
         plt.close(fig)
 
-    for material in MATERIALS:
+    for material in summary_materials:
         fig, ax = plt.subplots(figsize=(9, 5))
+        has_min_max = False
         for probe in probes:
-            plot_series(
+            has_min_max |= plot_series(
                 ax, (probe["name"], material), probe["name"],
                 probe["geometry"],
+                linestyle="--" if material == "total" else "-",
+                color=probe_color_map[probe["name"]],
             )
         ax.set_xlabel("time")
         ax.set_ylabel("pressure")
-        ax.set_title(f"{material.capitalize()} pressure across probes")
+        title = "Liquid" if material == "fluid" else material.capitalize()
+        ax.set_title(f"{title} pressure across probes")
         ax.grid(True, alpha=0.3)
         if ax.get_legend_handles_labels()[0]:
             ax.legend(loc="best")
-        fig.tight_layout()
-        fig.savefig(
-            output_dir / f"pressure_{material}_probes.png", dpi=140
-        )
+        if has_min_max:
+            fig.text(
+                0.5, 0.01,
+                "Lines: mean; whiskers: min-max "
+                "(up to 20 time samples per series).",
+                ha="center", color="0.35", fontsize=9,
+            )
+        fig.tight_layout(rect=(0, 0.05 if has_min_max else 0, 1, 1))
+        fig.savefig(output_dir / f"pressure_{material}_probes.png", dpi=140)
         plt.close(fig)
+
+    probes_by_geometry = {}
+    for probe in probes:
+        probes_by_geometry.setdefault(probe["geometry"], []).append(probe)
+
+    for geometry, geometry_probes in probes_by_geometry.items():
+        if len(geometry_probes) < 2:
+            continue
+        for material in ("fluid", "solid"):
+            fig, ax = plt.subplots(figsize=(9, 5))
+            has_min_max = False
+            for probe in geometry_probes:
+                has_min_max |= plot_series(
+                    ax, (probe["name"], material), probe["name"],
+                    geometry, color=probe_color_map[probe["name"]],
+                )
+            ax.set_xlabel("time")
+            ax.set_ylabel("pressure")
+            title = "Liquid" if material == "fluid" else "Solid"
+            ax.set_title(
+                f"{title} pressure across {geometry.replace('_', ' ')} probes"
+            )
+            ax.grid(True, alpha=0.3)
+            if ax.get_legend_handles_labels()[0]:
+                ax.legend(loc="best")
+            if has_min_max:
+                fig.text(
+                    0.5, 0.01,
+                    "Lines: mean; whiskers: min-max "
+                    "(up to 20 time samples per series).",
+                    ha="center", color="0.35", fontsize=9,
+                )
+            fig.tight_layout(rect=(0, 0.05 if has_min_max else 0, 1, 1))
+            fig.savefig(
+                output_dir / f"pressure_{geometry}_{material}_probes.png",
+                dpi=140,
+            )
+            plt.close(fig)
+
+
+def plot_overall_pressure(summaries, output_dir):
+    times = np.asarray([row["time"] for row in summaries], dtype=float)
+    means = np.asarray([row["mean"] for row in summaries], dtype=float)
+    standard_deviations = np.asarray(
+        [row["std"] for row in summaries], dtype=float
+    )
+    minimum = np.asarray([row["min"] for row in summaries], dtype=float)
+    maximum = np.asarray([row["max"] for row in summaries], dtype=float)
+
+    fig, ax = plt.subplots(figsize=(9, 5))
+    ax.fill_between(
+        times, means - standard_deviations, means + standard_deviations,
+        color="0.75", alpha=0.45, label="mean ± 1 std",
+    )
+    ax.plot(times, minimum, color="tab:blue", linewidth=1.2, label="min")
+    ax.plot(times, maximum, color="tab:red", linewidth=1.2, label="max")
+    ax.plot(times, means, color="black", linewidth=1.5, label="mean", zorder=3)
+    ax.set_xlabel("time")
+    ax.set_ylabel("pressure")
+    ax.set_title("p: domain-wide values over time")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="best")
+    fig.tight_layout()
+    fig.savefig(output_dir / "pressure_overall.png", dpi=140)
+    plt.close(fig)
+
+
+def overall_pressure_statistics(pressure_grid, phi_grid,
+                                include_solid_pressure):
+    px, py, pressure = pressure_grid
+    included = np.isfinite(pressure)
+    if not include_solid_pressure and phi_grid is not None:
+        fx, fy, phi = phi_grid
+        inside_i = np.flatnonzero((px >= fx[0]) & (px <= fx[-1]))
+        inside_j = np.flatnonzero((py >= fy[0]) & (py <= fy[-1]))
+        if inside_i.size and inside_j.size:
+            fi = np.abs(fx[:, None] - px[inside_i]).argmin(axis=0)
+            fj = np.abs(fy[:, None] - py[inside_j]).argmin(axis=0)
+            solid_mask = np.zeros(pressure.shape, dtype=bool)
+            solid_mask[np.ix_(inside_j, inside_i)] = (
+                phi[np.ix_(fj, fi)] <= 0
+            )
+            included &= ~solid_mask
+    return pressure[included]
 
 
 def write_pressure_probes(odr_dir, fields, segments, probes, output_dir,
-                          include_solid_pressure, objects):
+                          include_solid_pressure, objects,
+                          show_total_pressure):
     frames = fields["p"]
     phi_available = "phi" in fields
     samples = []
     summaries = []
+    overall_summaries = []
     for frame in frames:
         pressure_grid = read_frame(odr_dir / f"p.{frame}")
-        if frame == frames[0]:
+        if probes and frame == frames[0]:
             plot_pressure_probe_layout(
                 pressure_grid, frame, probes, objects, output_dir
             )
@@ -546,8 +840,36 @@ def write_pressure_probes(odr_dir, fields, segments, probes, output_dir,
         phi_grid = (read_frame(phi_path)
                     if phi_available and phi_path.is_file() else None)
         time = frame_time(frame, segments)
+        overall_values = overall_pressure_statistics(
+            pressure_grid, phi_grid, include_solid_pressure
+        )
+        overall_summaries.append({
+            "frame": frame,
+            "time": time,
+            "sample_count": int(overall_values.size),
+            "min": (
+                float(overall_values.min())
+                if overall_values.size else float("nan")
+            ),
+            "mean": (
+                float(overall_values.mean())
+                if overall_values.size else float("nan")
+            ),
+            "std": (
+                float(np.std(overall_values, ddof=1))
+                if overall_values.size > 1 else (
+                    0.0 if overall_values.size == 1 else float("nan")
+                )
+            ),
+            "max": (
+                float(overall_values.max())
+                if overall_values.size else float("nan")
+            ),
+        })
         for probe in probes:
-            locations = probe_sample_locations(pressure_grid, probe)
+            locations = probe_sample_locations(
+                pressure_grid, probe, objects
+            )
             frame_samples = []
             for location in locations:
                 value, material = sample_probe(
@@ -567,6 +889,31 @@ def write_pressure_probes(odr_dir, fields, segments, probes, output_dir,
                     "pressure": value,
                 })
             samples.extend(frame_samples)
+            if show_total_pressure:
+                total_finite = np.asarray([
+                    row["pressure"] for row in frame_samples
+                ])
+                total_finite = total_finite[np.isfinite(total_finite)]
+                summaries.append({
+                    "probe": probe["name"],
+                    "geometry": probe["geometry"],
+                    "material": "total",
+                    "frame": frame,
+                    "time": time,
+                    "sample_count": int(total_finite.size),
+                    "min": (
+                        float(total_finite.min())
+                        if total_finite.size else float("nan")
+                    ),
+                    "mean": (
+                        float(total_finite.mean())
+                        if total_finite.size else float("nan")
+                    ),
+                    "max": (
+                        float(total_finite.max())
+                        if total_finite.size else float("nan")
+                    ),
+                })
             for material in MATERIALS:
                 material_samples = [
                     row for row in frame_samples if row["material"] == material
@@ -589,34 +936,44 @@ def write_pressure_probes(odr_dir, fields, segments, probes, output_dir,
                     "max": float(finite.max()) if finite.size else float("nan"),
                 })
 
-    with (output_dir / "pressure_probes.csv").open(
+    if probes:
+        with (output_dir / "pressure_probes.csv").open(
+                "w", newline="", encoding="utf-8") as output:
+            writer = csv.DictWriter(
+                output, fieldnames=(
+                    "probe", "geometry", "material", "frame", "time",
+                    "probe_x", "probe_y", "sample_x", "sample_y",
+                    "distance", "pressure",
+                )
+            )
+            writer.writeheader()
+            writer.writerows(samples)
+
+        with (output_dir / "pressure_probe_summary.csv").open(
+                "w", newline="", encoding="utf-8") as output:
+            writer = csv.DictWriter(
+                output, fieldnames=(
+                    "probe", "geometry", "material", "frame", "time",
+                    "sample_count", "min", "mean", "max",
+                )
+            )
+            writer.writeheader()
+            writer.writerows(summaries)
+        plot_pressure_probe_comparisons(
+            summaries, probes, output_dir, show_total_pressure
+        )
+
+    with (output_dir / "overall_pressure_summary.csv").open(
             "w", newline="", encoding="utf-8") as output:
         writer = csv.DictWriter(
-            output, fieldnames=(
-                "probe", "geometry", "material", "frame", "time", "probe_x",
-                "probe_y", "sample_x", "sample_y", "distance", "pressure",
-            )
+            output,
+            fieldnames=(
+                "frame", "time", "sample_count", "min", "mean", "std", "max"
+            ),
         )
         writer.writeheader()
-        writer.writerows(samples)
-
-    with (output_dir / "pressure_probe_summary.csv").open(
-            "w", newline="", encoding="utf-8") as output:
-        writer = csv.DictWriter(
-            output, fieldnames=(
-                "probe", "geometry", "material", "frame", "time",
-                "sample_count", "min", "mean", "max",
-            )
-        )
-        writer.writeheader()
-        writer.writerows(summaries)
-
-    plot_pressure_probe_comparisons(summaries, probes, output_dir)
-    for probe in probes:
-        if probe["geometry"] == "line":
-            plot_pressure_line_kymograph(
-                probe, samples, output_dir, include_solid_pressure
-            )
+        writer.writerows(overall_summaries)
+    plot_overall_pressure(overall_summaries, output_dir)
 
 
 def parse_probe_values(value, count, message):
@@ -639,6 +996,12 @@ def parse_line_probe(value):
     return parse_probe_values(value, 1, "line probe must be specified as Y")
 
 
+def parse_vertical_line_probe(value):
+    return parse_probe_values(
+        value, 1, "vertical line probe must be specified as X"
+    )
+
+
 def parse_circle_probe(value):
     circle = parse_probe_values(
         value, 3, "circular area probe must be specified as X,Y,RADIUS"
@@ -648,9 +1011,24 @@ def parse_circle_probe(value):
     return circle
 
 
+def parse_object_probe(value):
+    object_index, thickness = parse_probe_values(
+        value, 2, "object probe must be specified as OBJECT_INDEX,THICKNESS"
+    )
+    if object_index <= 0 or not object_index.is_integer():
+        raise argparse.ArgumentTypeError(
+            "object probe index must be a positive integer"
+        )
+    if thickness <= 0:
+        raise argparse.ArgumentTypeError(
+            "object probe thickness must be positive"
+        )
+    return int(object_index), thickness
+
+
 def normalize_probe_arguments(argv):
     arguments = list(sys.argv[1:] if argv is None else argv)
-    probe_options = {"--probe", "--probe-circle"}
+    probe_options = {"--probe", "--probe-circle", "--probe-object"}
     index = 0
     while index < len(arguments) - 1:
         if (arguments[index] in probe_options
@@ -665,7 +1043,10 @@ def normalize_probe_arguments(argv):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Generate pressure-probe CSVs and plots for a simulation run."
+        description=(
+            "Generate pressure-probe analysis and overall pressure plots "
+            "for a simulation run."
+        )
     )
     parser.add_argument(
         "run_folder", help="timestamped run folder containing an .odr directory"
@@ -682,32 +1063,53 @@ def main(argv=None):
         help="horizontal line across the x-domain at y=Y; may be repeated",
     )
     parser.add_argument(
+        "--probe-vertical", action="append", type=parse_vertical_line_probe,
+        metavar="X",
+        help="vertical line across the y-domain at x=X; may be repeated",
+    )
+    parser.add_argument(
         "--probe-circle", action="append", type=parse_circle_probe,
         metavar="X,Y,RADIUS", help="circular area probe; may be repeated",
     )
     parser.add_argument(
-        "--include-solid-pressure", action="store_true",
-        help="include stored solver p values inside solid regions",
+        "--probe-object", action="append", type=parse_object_probe,
+        metavar="INDEX,THICKNESS",
+        help="sample a band outside configured object INDEX; may be repeated",
     )
+    parser.add_argument(
+        "--show-total-pressure", action="store_true",
+        help="show combined probe pressure lines and the across-probes graph",
+    )
+    solid_pressure_group = parser.add_mutually_exclusive_group()
+    solid_pressure_group.add_argument(
+        "--include-solid-pressure", dest="include_solid_pressure",
+        action="store_true",
+        help="include stored solver p values inside solid regions (default)",
+    )
+    solid_pressure_group.add_argument(
+        "--exclude-solid-pressure", dest="include_solid_pressure",
+        action="store_false",
+        help="exclude solid samples from pressure summaries",
+    )
+    parser.set_defaults(include_solid_pressure=True)
     args = parser.parse_args(normalize_probe_arguments(argv))
     probes = make_probe_definitions(
-        args.probe, args.probe_line, args.probe_circle
+        args.probe, args.probe_line, args.probe_circle, args.probe_object,
+        args.probe_vertical,
     )
-    if not probes:
-        parser.error("specify at least one of --probe, --probe-line, or --probe-circle")
 
     odr_dir = resolve_output_dir(args.run_folder)
     fields = discover_fields(odr_dir)
     if "p" not in fields:
         raise FileNotFoundError(f"No pressure frames found in {odr_dir}")
     segments = read_header(odr_dir)
-    objects = read_configured_objects(odr_dir)
+    objects = read_configured_objects(odr_dir) if probes else []
     output_dir = Path(args.output_dir).expanduser().resolve() if args.output_dir \
         else odr_dir.parent / OUTPUT_SUBDIR
     output_dir.mkdir(parents=True, exist_ok=True)
     write_pressure_probes(
         odr_dir, fields, segments, probes, output_dir,
-        args.include_solid_pressure, objects,
+        args.include_solid_pressure, objects, args.show_total_pressure,
     )
     print(f"Pressure-probe analysis saved to {output_dir}")
 
