@@ -49,9 +49,10 @@ void sim_velocity_pulses::velocity(double x, double y, double &u, double &v) {
 /** Specifies a boundary condition of constant horizontal flow from the left.
  */
 void sim_horiz_flow::boundary() {
-    for (field *fp=fm-2*ml,*fe=fm+(n+2)*ml;fp<fe;fp+=ml)
-        fp[-1].u=fp[-2].u=U,
-        fp[-1].v=fp[-2].v=0;
+    if(!x_prd)
+        for (field *fp=fm-2*ml,*fe=fm+(n+2)*ml;fp<fe;fp+=ml)
+            fp[-1].u=fp[-2].u=U,
+            fp[-1].v=fp[-2].v=0;
 }
 
 /** Sets additional constants for the horizontal flow simulation.
@@ -61,5 +62,5 @@ void sim_horiz_flow::start(fluid_2d &f2d) {
     n=f2d.n;
     ml=f2d.ml;
     fm=f2d.fm;
-    f2d.zpr=true;
+    f2d.zpr=!x_prd;
 }

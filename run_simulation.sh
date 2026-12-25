@@ -43,6 +43,8 @@ if [ -z "$simulation_name" ]; then
     simulation_name=${simulation_name%.cfg}
 fi
 
+cp "$config_file" "$run_dir/$simulation_name.cfg"
+
 echo "Running fconfig..." >&2
 simulation_status=0
 if stdbuf -oL -eL ./fconfig "$config_file" "$run_dir" 2>&1 | tee -a "$log_file" > /dev/null; then
@@ -60,7 +62,6 @@ if [ ! -d "$odr" ]; then
     fi
     exit 1
 fi
-cp "$config_file" "$run_dir/$simulation_name.cfg"
 
 movie_file="$run_dir/${simulation_name}_w.mov"
 movie_status=0

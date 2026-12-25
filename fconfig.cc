@@ -159,7 +159,8 @@ int main(int argc,char **argv) {
     sim_type *sim_t;
     if(config.flow_type=="horizontal")
         sim_t=new sim_horiz_flow(config.flow_speed,config.domain_x_min,
-            config.domain_x_max,config.domain_y_min,config.domain_y_max);
+            config.domain_x_max,config.domain_y_min,config.domain_y_max,
+            config.periodic_x,config.periodic_y);
     else
         sim_t=new sim_type(config.domain_x_min,config.domain_x_max,
             config.domain_y_min,config.domain_y_max,config.periodic_x,

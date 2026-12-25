@@ -141,7 +141,8 @@ properties inherit the simulation settings and can be overridden per object.
 Set `rigid = true` to make the object geometry a rigid grid mask;
 `material_enabled = false` is useful for a mask-only geometry. `tracked = true`
 enables the circle position/tracer output. `flow_type` can be `horizontal` or
-`zero`.
+`zero`. The `periodic_x` and `periodic_y` settings control fluid and tracer
+periodicity independently in both directions, including for horizontal flow.
 
 Run a simulation directly with:
 ```Shell
@@ -153,8 +154,9 @@ workflow, including video generation, is:
 ./run_simulation.sh sims/circ-move.cfg
 ```
 Each script run starts in the background with `nohup`, so it continues if the
-SSH connection closes. It creates a timestamped directory inside **output**;
-the directory stores the simulation data, configuration, generated movie,
+SSH connection closes. It creates a timestamped directory inside **output** and
+copies the configuration there before starting the simulation; the directory
+stores the simulation data, configuration, generated movie,
 `run.log`, and `run.pid`. The script prints the run directory and process ID
 when it starts. Follow progress with `tail -f output/run_<timestamp>/run.log`.
 If a simulation fails after writing frames, the script still attempts to make

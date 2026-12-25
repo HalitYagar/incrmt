@@ -121,9 +121,11 @@ class sim_horiz_flow : public sim_type {
         /** Initializes the class constants.
          * \param[in] U_ the horizontal flow velocity.
          * \param[in] (ax_,bx_) the coordinate bounds in the x direction.
-         * \param[in] (ay_,by_) the coordinate bounds in the y direction. */
-        sim_horiz_flow(double U_,double ax_,double bx_,double ay_,double by_)
-          : sim_type(ax_,bx_,ay_,by_,false,true), U(U_) {}
+         * \param[in] (ay_,by_) the coordinate bounds in the y direction.
+         * \param[in] (x_prd_,y_prd_) the periodicity in the two directions. */
+        sim_horiz_flow(double U_,double ax_,double bx_,double ay_,double by_,
+                       bool x_prd_=false,bool y_prd_=true)
+          : sim_type(ax_,bx_,ay_,by_,x_prd_,y_prd_), U(U_) {}
         virtual void start(fluid_2d& f2d);
         virtual void boundary();
         /** Initializes the velocity to be constant horizontal flow.
