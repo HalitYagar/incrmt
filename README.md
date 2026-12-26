@@ -132,17 +132,23 @@ velocity_x = 2.0
 velocity_y = 4.0
 angular_velocity = 24.0
 ```
-Object shapes include `circle`, `square`, `rectangle`, equilateral `triangle`,
-`right_triangle`, and `spinner`. Squares and rectangles use `half_width`,
-`half_height`, and `rotation`. The `right_triangle` shape uses those same
-settings; its right angle is at the upper-right corner of its bounding box.
-Add another `[object]` block for every additional object. Object material
+Object shapes include `circle`, `donut`, `square`, `rectangle`, equilateral
+`triangle`, `right_triangle`, and `spinner`. A `donut` uses `radius` as its
+outer radius and requires `inner_radius` for its hole. Overlapping
+circle/donut interiors are rejected during configuration validation. Squares
+and rectangles use `half_width`, `half_height`, and `rotation`. The
+`right_triangle` shape uses those same settings; its right angle is at the
+upper-right corner of its bounding box. Add another `[object]` block for every
+additional object. Object material
 properties inherit the simulation settings and can be overridden per object.
 Set `rigid = true` to make the object geometry a rigid grid mask;
 `material_enabled = false` is useful for a mask-only geometry. `tracked = true`
 enables the circle position/tracer output. `flow_type` can be `horizontal` or
 `zero`. The `periodic_x` and `periodic_y` settings control fluid and tracer
 periodicity independently in both directions, including for horizontal flow.
+The `sims/donut-cell.cfg` example uses a high-density, high-shear annulus and a
+matching circle in its hole. The core circle's radius equals `inner_radius`,
+so the two solid interiors meet without overlapping.
 
 Run a simulation directly with:
 ```Shell

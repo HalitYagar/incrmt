@@ -38,6 +38,11 @@ double obj_circle::phi(double X,double Y) {
     return sqrt(X*X+Y*Y)-cr;
 }
 
+double obj_donut::phi(double X,double Y) {
+    double radius=sqrt(X*X+Y*Y);
+    return std::max(radius-cr,inner_radius-radius);
+}
+
 /** Applies a gravitational acceleration to the circle.
  * \param[in] (x,y) the current position.
  * \param[in] (X,Y) the reference map at this position.

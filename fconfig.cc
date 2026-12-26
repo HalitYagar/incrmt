@@ -56,6 +56,10 @@ static object *make_object(const object_config &config,const char *filename,
                 config.radius,config.velocity_x,config.velocity_y,
                 config.angular_velocity,config.gravity);
         }
+    } else if(config.shape=="donut") {
+        shape=new obj_donut(config.center_x,config.center_y,config.radius,
+            config.inner_radius,config.velocity_x,config.velocity_y,
+            config.angular_velocity);
     } else if(config.shape=="square") {
         shape=new obj_rectangle(config.center_x,config.center_y,
             config.radius,config.radius,config.rotation,config.gravity,

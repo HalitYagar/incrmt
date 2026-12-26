@@ -137,6 +137,17 @@ struct obj_circle : public obj_standard {
                        double phiv,double &accx,double &accy);
 };
 
+/** \brief A circular annulus with a circular hole. */
+struct obj_donut : public obj_standard {
+    const double inner_radius;
+    obj_donut(double cx_,double cy_,double outer_radius_,
+              double inner_radius_,double uu_=0.,double vv_=0.,
+              double omega_=0.) :
+        obj_standard(cx_,cy_,outer_radius_,uu_,vv_,omega_),
+        inner_radius(inner_radius_) {}
+    virtual double phi(double X,double Y);
+};
+
 /** \brief A class to define a square that experiences an accerelation in the
  * negative y direction (e.g. due to gravity). */
 struct obj_square : public obj_standard {

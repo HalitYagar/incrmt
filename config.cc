@@ -1,7 +1,9 @@
 #include "config.hh"
 
+#include <algorithm>
 #include <cerrno>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -144,6 +146,7 @@ bool set_object_value(const std::string &key,const std::string &value,
     SET_DOUBLE("center_x",center_x);
     SET_DOUBLE("center_y",center_y);
     SET_DOUBLE("radius",radius);
+    SET_DOUBLE("inner_radius",inner_radius);
     SET_DOUBLE("half_width",half_width);
     SET_DOUBLE("half_height",half_height);
     SET_DOUBLE("rotation",rotation);
@@ -168,7 +171,7 @@ bool set_object_value(const std::string &key,const std::string &value,
     if(key=="shape") {
         if(value!="circle"&&value!="square"&&value!="rectangle"&&
            value!="triangle"&&value!="right_triangle"&&
-           value!="spinner") {
+           value!="spinner"&&value!="donut") {
             error="unknown object shape: " + value;
             return false;
         }
@@ -183,7 +186,8 @@ bool set_object_value(const std::string &key,const std::string &value,
 
 object_config::object_config() :
     rigid(false),material_enabled(true),tracked(false),
-    center_x(0.),center_y(0.),radius(0.25),half_width(0.5),half_height(0.5),
+    center_x(0.),center_y(0.),radius(0.25),inner_radius(0.125),
+    half_width(0.5),half_height(0.5),
     rotation(0.),gravity(0.),velocity_x(0.),velocity_y(0.),
     angular_velocity(0.),rigid_offset(0.),
     shear_modulus(24.),solid_density(4.),set_velocity(true),
@@ -375,6 +379,12 @@ bool validate_config(const simulation_config &config,std::string &error) {
                 error="circle, square, and triangle radii must be positive";
                 return false;
             }
+            if(object.shape=="donut"&&
+               (object.radius<=0||object.inner_radius<=0||
+                object.inner_radius>=object.radius)) {
+                error="donut radii must satisfy 0 < inner_radius < radius";
+                return false;
+            }
             if((object.shape=="rectangle"||
                 object.shape=="right_triangle")&&
                (object.half_width<=0||object.half_height<=0)) {
@@ -385,6 +395,26 @@ bool validate_config(const simulation_config &config,std::string &error) {
                (object.spin_scale<=0||object.spin_pivot_radius<=0)) {
                 error="spinner scale and pivot radius must be positive";
                 return false;
+            }
+        }
+        for(unsigned int i=0;i<config.objects.size();i++) {
+            const object_config &a=config.objects[i];
+            if(a.shape!="donut") continue;
+            for(unsigned int j=0;j<config.objects.size();j++) {
+                const object_config &b=config.objects[j];
+                if(b.shape!="circle") continue;
+                double dx=b.center_x-a.center_x;
+                double dy=b.center_y-a.center_y;
+                double distance=sqrt(dx*dx+dy*dy);
+                double nearest=std::max(0.,distance-b.radius);
+                double farthest=distance+b.radius;
+                if(nearest<a.radius&&farthest>a.inner_radius) {
+                    std::ostringstream message;
+                    message<<"circle object "<<j+1<<" overlaps donut object "
+                           <<i+1;
+                    error=message.str();
+                    return false;
+                }
             }
         }
         return true;

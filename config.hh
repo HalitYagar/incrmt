@@ -12,6 +12,7 @@ struct object_config {
     double center_x;
     double center_y;
     double radius;
+    double inner_radius;
     double half_width;
     double half_height;
     double rotation;
