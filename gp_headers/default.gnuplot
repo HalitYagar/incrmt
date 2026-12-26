@@ -40,5 +40,7 @@ HEA:set label 1 't = TIME' left at screen 0.112,0.03 tc rgbcolor "#0000ff" front
 HEA:set label 2 '{/Symbol w}' left at screen 0.96,0.539 front
 set style line 3 lw 2 linecolor rgb "#000000"
 plot [xmin:xmax] [ymin:ymax] 'LEVELSET' u 1:2 ls 3
+CORE:set style line 4 lw 2 linecolor rgb "#ff2020"
+CORE:plot [xmin:xmax] [ymin:ymax] 'CORELEVELSET' u 1:2 ls 4
 unset multiplot
 set output

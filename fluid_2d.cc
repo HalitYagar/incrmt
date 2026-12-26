@@ -497,9 +497,19 @@ inline void fluid_2d::collision_stress(int ij,double &s1,double &s2,obj_field** 
 
             // Assemble the collision stress using the difference between the
             // two level sets
+            s_field *sp1=collt[i]->sm+ij,*sp2=collt[j]->sm+ij;
+            double X1=left?0.5*(sp1->X+sp1[-1].X):
+                           0.5*(sp1->X+sp1[-ml].X);
+            double Y1=left?0.5*(sp1->Y+sp1[-1].Y):
+                           0.5*(sp1->Y+sp1[-ml].Y);
+            double X2=left?0.5*(sp2->X+sp2[-1].X):
+                           0.5*(sp2->X+sp2[-ml].X);
+            double Y2=left?0.5*(sp2->Y+sp2[-1].Y):
+                           0.5*(sp2->Y+sp2[-ml].Y);
             double norx=(p2x-p1x),nory=(p2y-p1y),nn=norx*norx+nory*nory,
                    fac=4.*std::min(collt[i]->coll_func(p1),collt[j]->coll_func(p2))
-                         *(collt[i]->G+collt[j]->G);
+                         *(collt[i]->shear_modulus_at(X1,Y1)+
+                           collt[j]->shear_modulus_at(X2,Y2));
             fac=nn<small_number?0.:fac/nn;
             if(left) {
                 s1-=fac*0.5*(norx*norx-nory*nory);
@@ -555,8 +565,10 @@ inline void fluid_2d::solid_stress(obj_field *op,int ij,double &s1s,double &s2s,
 
     // Store required components, and add ex_visc contribution
     double sfac=(1/3.0)*(sigma.trace()+1),
-           tf=op->trans_func_in(phiv),G=op->G*tf,
-           ex_visc=op->ex_visc*tf*(1+op->ev_trans_mult*op->tderiv_func_in(phiv));
+           tf=op->trans_func_in(phiv),
+           G=op->shear_modulus_at(X,Y)*tf,
+           ex_visc=op->extra_viscosity_at(X,Y)*tf*
+               (1+op->ev_trans_mult*op->tderiv_func_in(phiv));
     field *fp=fm+ij;
     sfrac+=tf;
     if(left) {
@@ -1519,6 +1531,20 @@ double fluid_2d::min_phi(int ij) {
     double mphi=big_number;
     for(obj_field **op=olist;op<oe;op++)
         if((*op)->phi_base[ij]<mphi) mphi=(*op)->phi_base[ij];
+    return mphi;
+}
+
+/** Finds the minimum core level set value at a grid point. */
+double fluid_2d::core_phi(int ij) {
+    double mphi=big_number;
+    for(obj_field **op=olist;op<oe;op++) {
+        if((*op)->core_radius<=0.) continue;
+        s_field &sp=(*op)->sbase[ij];
+        double radius=sqrt(sp.X*sp.X+sp.Y*sp.Y);
+        double phiv=radius-(*op)->core_radius;
+        if((*op)->phi_base[ij]>phiv) phiv=(*op)->phi_base[ij];
+        if(phiv<mphi) mphi=phiv;
+    }
     return mphi;
 }
 

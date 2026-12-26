@@ -36,5 +36,7 @@ TRA:plot [xmin:xmax] [ymin:ymax] 'TRACERS' binary format="%2float" u 1:2 w p ls 
 HEA:set label 1 't = TIME' left at screen 0.0795,0.053 tc rgbcolor "#0000ff" front
 set style line 3 lw 2 linecolor rgb "#000000"
 plot [xmin:xmax] [ymin:ymax] 'LEVELSET' u 1:2 ls 3
+CORE:set style line 4 lw 2 linecolor rgb "#ff2020"
+CORE:plot [xmin:xmax] [ymin:ymax] 'CORELEVELSET' u 1:2 ls 4
 unset multiplot
 set output

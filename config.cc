@@ -147,6 +147,7 @@ bool set_object_value(const std::string &key,const std::string &value,
     SET_DOUBLE("center_y",center_y);
     SET_DOUBLE("radius",radius);
     SET_DOUBLE("inner_radius",inner_radius);
+    SET_DOUBLE("core_radius",core_radius);
     SET_DOUBLE("half_width",half_width);
     SET_DOUBLE("half_height",half_height);
     SET_DOUBLE("rotation",rotation);
@@ -157,6 +158,8 @@ bool set_object_value(const std::string &key,const std::string &value,
     SET_DOUBLE("rigid_offset",rigid_offset);
     SET_DOUBLE("shear_modulus",shear_modulus);
     SET_DOUBLE("solid_density",solid_density);
+    SET_DOUBLE("core_shear_modulus",core_shear_modulus);
+    SET_DOUBLE("core_solid_density",core_solid_density);
     SET_BOOL("set_velocity",set_velocity);
     SET_DOUBLE("spin_scale",spin_scale);
     SET_DOUBLE("spin_a1",spin_a1);
@@ -187,10 +190,12 @@ bool set_object_value(const std::string &key,const std::string &value,
 object_config::object_config() :
     rigid(false),material_enabled(true),tracked(false),
     center_x(0.),center_y(0.),radius(0.25),inner_radius(0.125),
+    core_radius(0.),
     half_width(0.5),half_height(0.5),
     rotation(0.),gravity(0.),velocity_x(0.),velocity_y(0.),
     angular_velocity(0.),rigid_offset(0.),
-    shear_modulus(24.),solid_density(4.),set_velocity(true),
+    shear_modulus(24.),solid_density(4.),core_shear_modulus(0.),
+    core_solid_density(0.),set_velocity(true),
     spin_scale(0.8),spin_a1(0.5),spin_a2(0.125),spin_pivot_radius(0.2),
     spin_max_angle(3.141592653589793),spin_angular_velocity(1.) {}
 
@@ -383,6 +388,24 @@ bool validate_config(const simulation_config &config,std::string &error) {
                (object.radius<=0||object.inner_radius<=0||
                 object.inner_radius>=object.radius)) {
                 error="donut radii must satisfy 0 < inner_radius < radius";
+                return false;
+            }
+            if(object.core_radius<0.||
+               (object.core_radius>0.&&
+                (object.shape!="circle"||
+                 object.core_radius>=object.radius))) {
+                error="core_radius must be nonnegative and smaller than the circle radius";
+                return false;
+            }
+            if(object.core_shear_modulus<0.||
+               object.core_solid_density<0.) {
+                error="core material properties cannot be negative";
+                return false;
+            }
+            if(object.core_radius==0.&&
+               (object.core_shear_modulus>0.||
+                object.core_solid_density>0.)) {
+                error="core_radius is required when core material properties are set";
                 return false;
             }
             if((object.shape=="rectangle"||

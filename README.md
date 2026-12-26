@@ -141,14 +141,21 @@ and rectangles use `half_width`, `half_height`, and `rotation`. The
 upper-right corner of its bounding box. Add another `[object]` block for every
 additional object. Object material
 properties inherit the simulation settings and can be overridden per object.
+To give a single circle a concentric material core while keeping one RMT
+object/reference map, set `core_radius`, `core_solid_density`, and
+`core_shear_modulus` on that circle. A core property left at zero inherits the
+circle's corresponding material value. The material interface is smoothed over
+the configured transition width, and `core_radius` must be smaller than the
+circle radius. See `sims/donut-cell.cfg` for a cell-like example with one RMT
+object and a dense, stiff core.
+The config's output flags include the core level set; `gnuplot_movie.pl`
+automatically overlays its zero contour in red when that file is present.
+The output flag is `16384` for other configurations that enable a core.
 Set `rigid = true` to make the object geometry a rigid grid mask;
 `material_enabled = false` is useful for a mask-only geometry. `tracked = true`
 enables the circle position/tracer output. `flow_type` can be `horizontal` or
 `zero`. The `periodic_x` and `periodic_y` settings control fluid and tracer
 periodicity independently in both directions, including for horizontal flow.
-The `sims/donut-cell.cfg` example uses a high-density, high-shear annulus and a
-matching circle in its hole. The core circle's radius equals `inner_radius`,
-so the two solid interiors meet without overlapping.
 
 Run a simulation directly with:
 ```Shell

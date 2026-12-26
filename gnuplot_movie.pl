@@ -84,6 +84,7 @@ open A,"gp_headers/$sim_type.gnuplot" or open A,"gp_headers/default.gnuplot" or 
 
 # Check for case of no phi field
 $no_phi=1 unless -e "${e}/phi.0";
+$has_core=1 if -e "${e}/core.0";
 
 # Read the header file, skipping and altering lines as necessary
 $gp="";
@@ -102,6 +103,9 @@ while(<A>) {
     # Undeformed field substitution
     if($opt_u) {s/^UND://;} else {next if m/^UND:/;}
 
+    # Core level-set substitution
+    if($has_core) {s/^CORE://;} else {next if m/^CORE:/;}
+
     # Phi field substitution
     next if $no_phi && m/LEVELSET/;
     $gp.=$_;
@@ -118,6 +122,7 @@ while(-e "${e}/$ARGV[1].$a") {
     $za=sprintf "_%04d",$a;
     $of="$odir\/fr$za";
     $tfile="$e\/trace.$a";
+    $core_lset=-e "${e}/core.$a"?"<$gpc $e/core.$a - 0":"";
 
     # Skip existing file if -d option is in use
     if($opt_d && -e $of && -M "@ARGV[0].$a" > -M $of) {
@@ -159,6 +164,9 @@ while(-e "${e}/$ARGV[1].$a") {
             s/XFIELD/$xfield/;
             s/YFIELD/$yfield/;
         }
+
+        # File substitution for the core contour
+        s/CORELEVELSET/$core_lset/ if $has_core;
 
         # General file substitutions
         s/INFILE/$infile/;

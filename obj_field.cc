@@ -13,6 +13,7 @@
  * \param[in] mc the material constants. */
 obj_field::obj_field(fluid_2d &f,object* obj_,mat_const mc) :
     ml(f.ml), nl(f.nl), mem(ml*nl), G(mc.G), rhos(mc.rhos),
+    core_radius(mc.core_radius),core_G(mc.core_G),core_rhos(mc.core_rhos),
     ev_trans_mult(mc.ev_trans_mult), eps(f.eps), pinw(f.pinw*f.dx),
     set_velocity(mc.set_velocity), sbase(new s_field[mem]), sm(sbase+2*ml+2),
     ls(ml,nl,f.ax-1.5*f.dx,f.ay-1.5*f.dy,f.dx,f.dy,-eps-4.5*f.dx,eps+4.5*f.dx),
@@ -33,19 +34,26 @@ obj_field::obj_field(fluid_2d &f,object* obj_,mat_const mc) :
  *                               by the extra viscosity, updated if this object
  *                               has a lower value. */
 void obj_field::set_ex_visc(double tfac,double &sws_max,double &ex_visc_max,double &rhos_div_ev_min) {
-
-    // Calculate the shear wave speed
-    double sws=sqrt(G/rhos);
-    if(sws>sws_max) sws_max=sws;
-
-    // Set extra viscosity
-    ex_visc=tfac*rhos*sws;
+    ex_visc_factor=tfac;
+    ex_visc=0.;
+    double densities[2]={rhos,core_rhos};
+    double moduli[2]={G,core_G};
+    int materials=core_radius>0.?2:1;
+    double max_density=rhos>core_rhos?rhos:core_rhos;
+    double max_modulus=G>core_G?G:core_G;
+    ex_visc=tfac*sqrt(max_density*max_modulus);
     if(ex_visc>ex_visc_max) ex_visc_max=ex_visc;
+    for(int i=0;i<materials;i++) {
+        double sws=sqrt(moduli[i]/densities[i]);
+        if(sws>sws_max) sws_max=sws;
 
-    // Set timestep factor, taking into account that in the transition region,
-    // the extra viscosity contribution is multiplied
-    double r_d_ev=rhos/(ex_visc*(ev_trans_mult+1));
-    if(r_d_ev<rhos_div_ev_min) rhos_div_ev_min=r_d_ev;
+        double material_ex_visc=tfac*sqrt(moduli[i]*densities[i]);
+        if(material_ex_visc>ex_visc_max) ex_visc_max=material_ex_visc;
+
+        double r_d_ev=densities[i]/
+            (material_ex_visc*(ev_trans_mult+1));
+        if(r_d_ev<rhos_div_ev_min) rhos_div_ev_min=r_d_ev;
+    }
 }
 
 /** Computes the contribution to the momentum at a grid point from this solid,
@@ -63,14 +71,15 @@ void obj_field::mom_contrib(int ij,double &mu,double &mv,double &rho,double &sfr
     if(set_velocity) {
 
         // Compute the velocity and the transition function at this grid point
-        double tf=trans_func(phi[ij]),uu,vv;
+        double tf=trans_func(phi[ij]),rho_local=density_at(sm[ij].X,
+                                                           sm[ij].Y),uu,vv;
         obj->velocity(sm[ij].X,sm[ij].Y,uu,vv);
 
         // Add the contributions from this solid
         sfrac+=tf;
-        rho+=tf*rhos;
-        mu+=tf*rhos*uu;
-        mv+=tf*rhos*vv;
+        rho+=tf*rho_local;
+        mu+=tf*rho_local*uu;
+        mv+=tf*rho_local*vv;
     }
 }
 
@@ -85,7 +94,7 @@ void obj_field::mom_contrib(int ij,double &mu,double &mv,double &rho,double &sfr
 void obj_field::rho_contrib(int ij,double &rho,double &sfrac) {
     double tf=trans_func(phi_base[ij]);
     sfrac+=tf;
-    rho+=tf*rhos;
+    rho+=tf*density_at(sm[ij].X,sm[ij].Y);
 }
 
 /** Pins the level set to match the reference map field. */

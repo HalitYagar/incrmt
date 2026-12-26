@@ -224,6 +224,7 @@ class fluid_2d {
         void fem_source_term_conditions();
         void acceleration(field *fp,int ij,double &accx,double &accy,double x,double y,bool pressure);
         double min_phi(int ij);
+        double core_phi(int ij);
         obj_field* min_phi_obj(int ij);
         obj_field* min_corner_phi_obj(int ij);
         double vol_change(int ij);
@@ -247,7 +248,9 @@ class fluid_2d {
          * \return Whether all the densities are the same. */
         inline bool same_rho() {
             for(obj_field **op=olist; op<oe; op++)
-                if(fabs((*op)->rhos-rhof)>small_number) return false;
+                if(fabs((*op)->rhos-rhof)>small_number||
+                   ((*op)->core_radius>0.&&
+                    fabs((*op)->core_rhos-rhof)>small_number)) return false;
             return true;
         }
         /** Computes the vorticity at the lower left corner of a grid cell, based

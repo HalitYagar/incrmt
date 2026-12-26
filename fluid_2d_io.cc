@@ -87,6 +87,7 @@ void fluid_2d::write_files(int sn) {
         }
         if(fflags&8192) output("J",9,sn);
     }
+    if(n_obj>0&&(fflags&16384)) output("core",13,sn);
 
     // Output the diagnostic fields
     if(fflags&2048) {
@@ -145,7 +146,10 @@ void fluid_2d::output(const char *prefix,const int mode,const int sn,int_box &ib
     for(j=0;j<sj;++j,ijr+=ml) {
         bp=buf+1;
         *buf=ly+j*dy;
-        if(mode<6||mode>9) {
+        if(mode==13) {
+            int ij=ijr;
+            while(bp<be) *(bp++)=core_phi(ij++);
+        } else if(mode<6||mode>9) {
 
             // Output a line of one the global fields, such as velocity,
             // vorticity, or density

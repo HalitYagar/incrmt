@@ -31,7 +31,9 @@ static void register_object(std::vector<object*> &owned,
     if(config.material_enabled) {
         mat_const material(config.shear_modulus,config.solid_density,
                            transition_viscosity_multiplier,
-                           config.set_velocity);
+                           config.set_velocity,config.core_radius,
+                           config.core_shear_modulus,
+                           config.core_solid_density);
         objects.push_back(configured_object(shape,material));
     }
 }

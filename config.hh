@@ -13,6 +13,7 @@ struct object_config {
     double center_y;
     double radius;
     double inner_radius;
+    double core_radius;
     double half_width;
     double half_height;
     double rotation;
@@ -23,6 +24,8 @@ struct object_config {
     double rigid_offset;
     double shear_modulus;
     double solid_density;
+    double core_shear_modulus;
+    double core_solid_density;
     bool set_velocity;
     double spin_scale;
     double spin_a1;

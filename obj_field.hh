@@ -17,15 +17,23 @@ struct mat_const {
     double G;
     /** The solid density. */
     double rhos;
+    /** Radius and material properties of an optional concentric core. */
+    double core_radius;
+    double core_G;
+    double core_rhos;
     /** The multiplier to apply to the extra viscosity in the transition
      * region. */
     double ev_trans_mult;
     /** Whether the solid is initialized to its own velocity, or inherits it
      * from the fluid. */
     bool set_velocity;
-    mat_const(double G_,double rhos_,double ev_trans_mult_,bool set_velocity_=true)
-        : G(G_), rhos(rhos_), ev_trans_mult(ev_trans_mult_),
-            set_velocity(set_velocity_) {}
+    mat_const(double G_,double rhos_,double ev_trans_mult_,
+              bool set_velocity_=true,double core_radius_=0.,
+              double core_G_=0.,double core_rhos_=0.)
+        : G(G_), rhos(rhos_), core_radius(core_radius_),
+            core_G(core_G_>0.?core_G_:G_),
+            core_rhos(core_rhos_>0.?core_rhos_:rhos_),
+            ev_trans_mult(ev_trans_mult_),set_velocity(set_velocity_) {}
 };
 
 /** \brief A class describing all data needed to simulate a single solid. */
@@ -44,6 +52,10 @@ class obj_field {
         const double G;
         /** The solid density. */
         const double rhos;
+        /** Radius and material properties of an optional concentric core. */
+        const double core_radius;
+        const double core_G;
+        const double core_rhos;
         /** The multiplier to apply to the extra viscosity in the transition
          * region. */
         const double ev_trans_mult;
@@ -73,8 +85,28 @@ class obj_field {
         object* obj;
         /** The extra viscosity to apply in the solid. */
         double ex_visc;
+        /** The grid-scaled factor used to compute local extra viscosity. */
+        double ex_visc_factor;
         obj_field(fluid_2d &f,object* obj_,mat_const mc);
         void set_ex_visc(double tfac,double &sws_max,double &ex_visc_max,double &rhos_div_ev_min);
+        inline double core_fraction(double X,double Y) {
+            if(core_radius<=0.) return 0.;
+            double distance=sqrt(X*X+Y*Y)-core_radius;
+            if(distance<=-eps) return 1.;
+            if(distance>=eps) return 0.;
+            return trans_func_in(distance);
+        }
+        inline double density_at(double X,double Y) {
+            double fraction=core_fraction(X,Y);
+            return rhos+fraction*(core_rhos-rhos);
+        }
+        inline double shear_modulus_at(double X,double Y) {
+            double fraction=core_fraction(X,Y);
+            return G+fraction*(core_G-G);
+        }
+        inline double extra_viscosity_at(double X,double Y) {
+            return ex_visc_factor*sqrt(density_at(X,Y)*shear_modulus_at(X,Y));
+        }
         /** The class destructor frees the dynamically allocated memory. */
         ~obj_field() {
             delete [] sbase;

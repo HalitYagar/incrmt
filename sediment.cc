@@ -44,6 +44,7 @@ int main(int argc,char **argv) {
     // 16 - vorticity       2048 - difference fields
     // 32 - density         4096 - divergence
     // 64 - solid X         8192 - parsable timing information
+    // 16384 - core material level set
     unsigned int fflags=8|16|32|64|128|256|512;
 
     // Default fluid/solid parameters
